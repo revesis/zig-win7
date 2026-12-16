@@ -1,0 +1,94 @@
+diff --git a/lib/std/Target.zig b/lib/std/Target.zig
+index 66138202..03b76b54 100644
+--- a/lib/std/Target.zig
++++ b/lib/std/Target.zig
+@@ -593,7 +593,7 @@ pub const Os = struct {
+ 
+                 .windows => .{
+                     .windows = .{
+-                        .min = .win10,
++                        .min = .win7,
+                         .max = WindowsVersion.latest,
+                     },
+                 },
+diff --git a/lib/std/Thread/Futex.zig b/lib/std/Thread/Futex.zig
+index bad34996..dce48733 100644
+--- a/lib/std/Thread/Futex.zig
++++ b/lib/std/Thread/Futex.zig
+@@ -130,7 +130,28 @@ const SingleThreadedImpl = struct {
+ // We use WaitOnAddress through NtDll instead of API-MS-Win-Core-Synch-l1-2-0.dll
+ // as it's generally already a linked target and is autoloaded into all processes anyway.
+ const WindowsImpl = struct {
++    const legacy = !builtin.target.os.version_range.windows.min.isAtLeast(.win8);
++    const Bucket = struct {
++        lock: windows.SRWLOCK = .{},
++        cv: windows.CONDITION_VARIABLE = .{},
++    };
++    var buckets = [_]Bucket{.{}} ** 256;
++
++    fn bucket(ptr: *const atomic.Value(u32)) *Bucket {
++        return &buckets[(@intFromPtr(ptr) >> 2) % buckets.len];
++    }
++
+     fn wait(ptr: *const atomic.Value(u32), expect: u32, timeout: ?u64) error{Timeout}!void {
++        if (legacy) {
++            const k = windows.kernel32;
++            const b = bucket(ptr);
++            k.AcquireSRWLockExclusive(&b.lock);
++            defer k.ReleaseSRWLockExclusive(&b.lock);
++            if (ptr.load(.seq_cst) != expect) return;
++            const ms: u32 = if (timeout) |ns| @intCast(@min((ns -| 1) / 1_000_000 + 1, 0xfffffffe)) else 0xffffffff;
++            if (k.SleepConditionVariableSRW(&b.cv, &b.lock, ms, 0) == 0 and timeout != null) return error.Timeout;
++            return;
++        }
+         var timeout_value: windows.LARGE_INTEGER = undefined;
+         var timeout_ptr: ?*const windows.LARGE_INTEGER = null;
+ 
+@@ -160,6 +181,15 @@ const WindowsImpl = struct {
+     }
+ 
+     fn wake(ptr: *const atomic.Value(u32), max_waiters: u32) void {
++        if (legacy) {
++            const k = windows.kernel32;
++            const b = bucket(ptr);
++            k.AcquireSRWLockExclusive(&b.lock);
++            defer k.ReleaseSRWLockExclusive(&b.lock);
++            // Multiple addresses can share a bucket; waking one could miss the intended waiter.
++            k.WakeAllConditionVariable(&b.cv);
++            return;
++        }
+         const address: ?*const anyopaque = ptr;
+         assert(max_waiters != 0);
+ 
+diff --git a/lib/std/time.zig b/lib/std/time.zig
+index 504257a8..5710b8db 100644
+--- a/lib/std/time.zig
++++ b/lib/std/time.zig
+@@ -47,6 +47,14 @@ pub fn nanoTimestamp() i128 {
+             // RtlGetSystemTimePrecise() has a granularity of 100 nanoseconds and uses the NTFS/Windows epoch,
+             // which is 1601-01-01.
+             const epoch_adj = epoch.windows * (ns_per_s / 100);
++            if (comptime !builtin.target.os.version_range.windows.min.isAtLeast(.win8)) {
++                const api = struct {
++                    extern "kernel32" fn GetSystemTimeAsFileTime(*i64) callconv(.winapi) void;
++                };
++                var ticks: i64 = undefined;
++                api.GetSystemTimeAsFileTime(&ticks);
++                return (@as(i128, ticks) + epoch_adj) * 100;
++            }
+             return @as(i128, windows.ntdll.RtlGetSystemTimePrecise() + epoch_adj) * 100;
+         },
+         .wasi => {
+diff --git a/src/Compilation.zig b/src/Compilation.zig
+index 3752e93a..8d8f99bd 100644
+--- a/src/Compilation.zig
++++ b/src/Compilation.zig
+@@ -5214,6 +5214,8 @@ fn processOneJob(tid: usize, comp: *Compilation, job: Job) JobError!void {
+             const named_frame = tracy.namedFrame("windows_import_lib");
+             defer named_frame.end();
+ 
++            // The self-hosted COFF linker emits its import table directly, without .lib files.
++            if (!build_options.have_llvm and !comp.config.use_lld) return;
+             const link_lib = comp.windows_libs.keys()[index];
+             mingw.buildImportLib(comp, link_lib) catch |err| {
+                 // TODO Surface more error details.

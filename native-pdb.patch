@@ -1,0 +1,12 @@
+--- a/lib/std/Build/Step/Compile.zig
++++ b/lib/std/Build/Step/Compile.zig
+@@ -667,7 +667,8 @@
+         else => return false,
+     }
+     if (target.ofmt == .c) return false;
+-    if (compile.use_llvm == false) return false;
++    // This distribution only ships the self-hosted COFF linker, which emits no PDB.
++    if (compile.use_llvm != true) return false;
+     if (compile.root_module.strip == true or
+         (compile.root_module.strip == null and compile.root_module.optimize == .ReleaseSmall))
+     {
