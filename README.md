@@ -1,10 +1,12 @@
 # Zig 0.15.2 for Windows 7 SP1 x64
 
-非官方原生源码构建，使用 Zig 自带的 x86_64 后端。仓库保存相对上游的补丁，编译好的便携包见 [Releases](https://github.com/revesis/zig-win7/releases)。
+This unofficial build uses Zig's self-hosted x86_64 backend. This repository contains patches for upstream Zig. Download the portable build from [Releases](https://github.com/revesis/zig-win7/releases).
 
-## 安装
+## Installation
 
-下载 `zig-0.15.2-win7-x64-native.zip`，对照 `SHA256SUMS` 校验，解压到 `C:\`。将 `C:\zig-win7-native` 加入 PATH，重新打开终端。在本仓库目录运行：
+1. Download `zig-0.15.2-win7-x64-native.zip` and verify its SHA-256 checksum against `SHA256SUMS`.
+2. Extract the archive to `C:\` and add `C:\zig-win7-native` to `PATH`.
+3. Open a new terminal and run the following commands from the root of this repository:
 
 ```cmd
 where zig
@@ -12,13 +14,17 @@ zig version
 zig run hello.zig
 ```
 
-Win7 SP1 x64 实机验证了 `zig init` 生成项目的 `zig build`、`zig build run` 和 `zig build test`。编译器仅导入系统 DLL，不需要 `z7dll.dll`。请保留 `lib` 和 `compiler_rt.dll`；分发生成的程序时可能需要将 `compiler_rt.dll` 放在程序旁边。
+The compiler imports only Windows system DLLs and does not require `z7dll.dll`. Keep `lib` and `compiler_rt.dll` in the installation directory. When distributing a compiled program, you may need to include `compiler_rt.dll` alongside its executable.
 
-**限制：** 此实验版不含 LLVM、Clang 和 LLD，不支持 Windows 多线程目标、`zig cc` 或 PDB 输出。没有运行完整的 Zig 上游测试套件。
+## Limitations and testing
 
-## 从上游源码构建
+This experimental build omits LLVM, Clang, and LLD. It does not support multithreaded Windows targets, `zig cc`, or PDB output.
 
-使用 Git for Windows 的 Bash，在可运行官方 Zig 0.15.2 x64 的 Windows 构建机上操作。先将官方编译器加入 PATH（不能用本发行版作为 LLVM 引导工具）。从本仓库根目录开始：
+On Windows 7 SP1 x64, `zig build`, `zig build run`, and `zig build test` passed for a project created with `zig init`. The full upstream Zig test suite has not been run.
+
+## Building from upstream source
+
+Use Git Bash on a Windows machine that can run the official Zig 0.15.2 x64 compiler. Put the official compiler on `PATH` first. This release cannot serve as the LLVM-enabled bootstrap compiler. Start at the root of this repository:
 
 ```bash
 set -e
@@ -37,6 +43,9 @@ cp -r lib ../zig-win7-native/
 unset ZIG_LIB_DIR
 ```
 
-`win7.patch` 修改 Windows 最低目标版本、时间函数、线程等待/唤醒和无 LLVM 的 COFF 导入处理。`native-pdb.patch` 仅用于随包标准库，避免安装不存在的 PDB。发布包以官方 0.15.2 Windows 发行版的 `lib` 为基础替换上述标准库文件；从源码直接复制的 `lib` 文件集可能有所不同。
+- `win7.patch` lowers the minimum Windows target version and adapts timekeeping, thread synchronization, and COFF import handling without LLVM.
+- `native-pdb.patch` prevents the bundled standard library from trying to install PDB files that the self-hosted linker does not produce.
 
-上游：[Zig](https://codeberg.org/ziglang/zig) · [MIT 许可证](LICENSE)
+The release archive uses the `lib` directory from the official Zig 0.15.2 Windows distribution with the patched standard library files applied. Copying `lib` directly from the source tree may produce a different set of files.
+
+[Upstream Zig](https://codeberg.org/ziglang/zig) · [MIT License](LICENSE)
